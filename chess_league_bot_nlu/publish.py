@@ -1,11 +1,12 @@
 """Stage the dataset and a trained reader for Hugging Face, with their cards from `publish/`.
 
-    uv run --group train python -m chess_league_bot_nlu.publish runs/smol/best runs/smol/eval/eval.json
+    uv run --group train --group export python -m chess_league_bot_nlu.publish runs/smol/best runs/smol/eval/eval.json
 
 The dataset is the one the model was trained on (its `training.json` names it), split as training
 split it; the model is its weights, config, tokenizer, `labels.json`, `reader.py`, a `training.json`
-that describes the training without local paths, and its evaluation on the test split. Both are
-written to git-ignored folders (`data/publish/dataset`, `runs/publish/model`) to upload from.
+that describes the training without local paths, its evaluation on the test split, and its ONNX
+export for arboters (`export.py`), checked against it. Both are written to git-ignored folders
+(`data/publish/dataset`, `runs/publish/model`) to upload from.
 """
 
 from __future__ import annotations
@@ -17,6 +18,7 @@ from collections import Counter
 from pathlib import Path
 
 from . import dataset
+from .export import export
 from .heads import inputs
 from .labels import ARGUMENTS, INTENTS
 
@@ -125,6 +127,7 @@ def stage_model(where: Path, evaluation: Path) -> None:
     report |= {"model": HUB_MODEL, "data": f"{HUB_DATASET} (dataset), test split"}
     (MODEL / "evaluation").mkdir()
     (MODEL / "evaluation" / "test.json").write_text(json.dumps(report, indent=2) + "\n")
+    export(where, MODEL / "onnx")
     print("model files:", sorted(str(path.relative_to(MODEL)) for path in MODEL.rglob("*") if path.is_file()))
 
 

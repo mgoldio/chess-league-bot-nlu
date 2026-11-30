@@ -13,6 +13,7 @@ tags:
   - intent-classification
   - token-classification
   - safetensors
+  - onnx
 ---
 
 # Chess league bot NLU
@@ -46,6 +47,9 @@ which is fully synthetic. Code:
 - `labels.json`: the order of every output, and the constants below.
 - `training.json`: how it was trained.
 - `evaluation/test.json`: scores on the dataset's test split.
+- `onnx/model.onnx`, `onnx/tags.onnx`, `onnx/answers.onnx`: the same model for
+  ONNX Runtime, with a cache for reading a thread a message at a time (see
+  [ONNX](#onnx)).
 
 ## Use
 
@@ -140,7 +144,55 @@ final RMSNorm, 31 in all. `S`, the states the heads read, is
 A thread is read in one pass: the trunk is causal, tags look ahead only within
 their message, and each message answers at its own last token, so a message's
 answers don't depend on the messages after it. Reread the whole thread when a
-message arrives.
+message arrives, or, with the ONNX trunk's cache, read only the new message.
+
+## ONNX
+
+Three graphs (opset 18), one per stage of reading, exported from the PyTorch
+reader and checked against it to 1e-4. Names follow Optimum's.
+
+**`model.onnx`**, the trunk and the mix: everything up to `S`.
+
+| | name | shape |
+|---|---|---|
+| in | `input_ids` | batch × sequence, int64 |
+| in | `attention_mask` | batch × (cached + sequence), int64: 1 for a token, 0 for padding |
+| in | `position_ids` | batch × sequence, int64: each token's place in its thread or command, from 0 |
+| in | `past_key_values.{0..29}.key`, `.value` | batch × 3 × cached × 64, float |
+| out | `states` | batch × sequence × 576, float: `S` for the new tokens |
+| out | `present.{0..29}.key`, `.value` | batch × 3 × (cached + sequence) × 64, float |
+
+A token sees every token before it whose mask is 1, cached or new, and
+itself. Read a command, or a thread's first message, with an empty cache
+(`cached` = 0). For each later message, pass the last call's `present` as
+`past_key_values`, the message's tokens as `input_ids`, positions continuing
+from the cache's length, and a mask of ones over the cache and the message;
+keep `S` for every token so far, which the heads read. Messages of different
+lengths batch by padding at the end, with 0 in the mask; padded tokens' states
+are meaningless. When a message is edited or deleted, cut the cache at its
+first token and read on from there.
+
+**`tags.onnx`**, the heads that read each token, on one thread's or command's `S`.
+
+| | name | shape |
+|---|---|---|
+| in | `states` | tokens × 576: `S` |
+| in | `ahead` | tokens, int64: `ahead(t)` |
+| out | `intents`, `command_events` | tokens × 26, tokens × 4: read at a message's last token |
+| out | `argument_tags`, `time_tags` | tokens × 11, tokens × 3 |
+
+**`answers.onnx`**, what each message does with each time, on a thread's `S`.
+
+| | name | shape |
+|---|---|---|
+| in | `states` | tokens × 576: `S` |
+| in | `spans` | times × 2, int64: each tagged time's first and last token |
+| in | `questions` | questions × 4, int64: a message's last token, a time (its row in `spans`), `same`, `own` |
+| out | `answers` | questions × 5 |
+
+A command needs only `tags.onnx`. A thread needs `tags.onnx`, then, once its
+time tags are decoded into times as above, `answers.onnx` with those times and
+every question; with no times, there is nothing to ask.
 
 ## What the answers come to
 
