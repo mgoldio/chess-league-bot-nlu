@@ -191,12 +191,14 @@ heads' by their own names), `config.json`, the tokenizer, and `training.json`.
 ## Publishing
 
 `publish/` holds the Hugging Face cards and `reader.py`, the self-contained
-reader shipped with the model. To stage a model and the dataset it was trained
-on into git-ignored folders, then upload them:
+reader shipped with the model. Staging also exports the model to ONNX for
+arboters (`chess_league_bot_nlu/export.py`) and checks the export against the
+PyTorch reader, failing if they differ. To stage a model and the dataset it was
+trained on into git-ignored folders, then upload them:
 
 ```sh
 uv run --group train python -m chess_league_bot_nlu.evaluate <its data> runs/smol/best --out runs/smol/eval
-uv run --group train python -m chess_league_bot_nlu.publish runs/smol/best runs/smol/eval/<report>.json
+uv run --group train --group export python -m chess_league_bot_nlu.publish runs/smol/best runs/smol/eval/<report>.json
 hf upload Lichess4545/chess-league-bot-nlu runs/publish/model . --delete "*"
 hf upload Lichess4545/chess-league-bot-nlu data/publish/dataset . --repo-type dataset --delete "*"
 ```
